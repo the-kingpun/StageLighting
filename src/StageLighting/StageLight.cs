@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -25,6 +26,8 @@ namespace StageLighting
         public Transform m_head;
         public Light m_light;
         public Renderer m_lens;
+        public LODGroup m_lodGroup;
+        public Renderer[] m_parts;
 
         [Header("Settings")]
         public Color m_color = new Color(1f, 0.72f, 0.42f);
@@ -35,6 +38,9 @@ namespace StageLighting
 
         private static int[] s_beamTriangles;
         private static int s_solidMask;
+        private static bool s_reportedSubstitute;
+        private static readonly List<LODGroup> s_foundGroups = new List<LODGroup>();
+        private static readonly List<MeshRenderer> s_foundRenderers = new List<MeshRenderer>();
 
         private ZNetView m_nview;
         private float m_pan, m_tilt;             // as shown
@@ -68,6 +74,7 @@ namespace StageLighting
             ApplyAim(m_targetPan, m_targetTilt);
             m_lens.sharedMaterial = Materials.NewGlow(LensColor);
             CreateBeam();
+            KeepOwnModel();
         }
 
         private void OnEnable()
@@ -259,6 +266,7 @@ namespace StageLighting
             yield return null;
             while (true)
             {
+                KeepOwnModel();
                 Camera camera = Utils.GetMainCamera();
                 bool near = camera != null && Vector3.Distance(camera.transform.position, transform.position) < BeamVisibleDistance;
                 m_beamRenderer.enabled = near && !m_aiming;
@@ -270,6 +278,53 @@ namespace StageLighting
                     UpdateBeam();
                 }
                 yield return new WaitForSeconds(BeamRefreshSeconds * Random.Range(0.8f, 1.2f));
+            }
+        }
+
+        /// <summary>
+        /// One level of detail that is never swapped or culled. Tells mods that generate simplified
+        /// distant models that this object already has its own.
+        /// </summary>
+        internal static void SetUpLod(LODGroup group, Renderer[] parts)
+        {
+            group.SetLODs(new[] { new LOD(0f, parts) });
+            group.RecalculateBounds();
+        }
+
+        /// <summary>
+        /// Performance mods can swap distant build pieces for a merged copy of the prefab. That copy
+        /// can't show where this light is aimed or that it is lit, so it is switched off again.
+        /// </summary>
+        private void KeepOwnModel()
+        {
+            bool substituted = m_lodGroup != null && m_lodGroup.lodCount != 1;
+            if (substituted)
+            {
+                SetUpLod(m_lodGroup, m_parts);
+            }
+            GetComponentsInChildren(true, s_foundGroups);
+            foreach (LODGroup group in s_foundGroups)
+            {
+                if (group != m_lodGroup && group.enabled)
+                {
+                    group.enabled = false;
+                    substituted = true;
+                }
+            }
+            GetComponentsInChildren(true, s_foundRenderers);
+            foreach (MeshRenderer renderer in s_foundRenderers)
+            {
+                bool own = System.Array.IndexOf(m_parts, renderer) >= 0;
+                if (renderer.enabled != own)
+                {
+                    renderer.enabled = own;
+                    substituted = true;
+                }
+            }
+            if (substituted && !s_reportedSubstitute)
+            {
+                s_reportedSubstitute = true;
+                Plugin.Log.LogInfo("Another mod replaced a light's model for viewing at a distance. Using the original.");
             }
         }
 

@@ -75,6 +75,9 @@ namespace StageLighting
             stageLight.m_head = head;
             stageLight.m_light = light;
             stageLight.m_lens = lens;
+            stageLight.m_parts = root.GetComponentsInChildren<Renderer>(true);
+            stageLight.m_lodGroup = root.AddComponent<LODGroup>();
+            StageLight.SetUpLod(stageLight.m_lodGroup, stageLight.m_parts);
 
             var wear = root.AddComponent<WearNTear>();
             wear.m_materialType = WearNTear.MaterialType.Iron;
