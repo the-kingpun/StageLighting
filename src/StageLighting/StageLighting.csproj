@@ -3,7 +3,7 @@
     <TargetFramework>net48</TargetFramework>
     <AssemblyName>StageLighting</AssemblyName>
     <RootNamespace>StageLighting</RootNamespace>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
     <LangVersion>latest</LangVersion>
     <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
     <!-- Compile against the game's own runtime libraries rather than the .NET Framework's. -->
@@ -23,8 +23,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <GameAssembly Include="mscorlib;System;System.Core;assembly_valheim;assembly_utils;SoftReferenceableAssets;netstandard" />
-    <GameAssembly Include="UnityEngine;UnityEngine.CoreModule;UnityEngine.PhysicsModule;UnityEngine.ImageConversionModule;UnityEngine.AssetBundleModule" />
+    <GameAssembly Include="mscorlib;System;System.Core;assembly_valheim;assembly_utils;assembly_guiutils;SoftReferenceableAssets;netstandard" />
+    <GameAssembly Include="UnityEngine;UnityEngine.CoreModule;UnityEngine.PhysicsModule;UnityEngine.ImageConversionModule;UnityEngine.AssetBundleModule;UnityEngine.UI;UnityEngine.UIModule;UnityEngine.TextRenderingModule;UnityEngine.InputLegacyModule" />
     <Reference Include="@(GameAssembly)" HintPath="$(VALHEIM_MANAGED)/%(Identity).dll" Private="false" />
   </ItemGroup>
 

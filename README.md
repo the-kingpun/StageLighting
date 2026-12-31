@@ -1,8 +1,13 @@
 # StageLighting
 Valheim mod that adds configurable stage lights for atmospheric and architectural lighting.
 
-Early development. Version 0.1.0 adds one fixed light, the Par Can: 1 Bronze and 2 Resin near a
-workbench, under Lighting in the hammer menu. Everyone on a server needs the mod.
+Early development. There is one light so far, the Par Can: 1 Bronze and 2 Resin near a workbench,
+under Lighting in the hammer menu.
+
+To aim it, put the hammer away, look at the light and press Use. The view moves to the light, and a
+red laser shows where it points. Hold Shift to snap to 0, 26, 45 and 90 degrees. Press Use or Escape
+when done.
+ Everyone on a server needs the mod.
 Requires [Jötunn](https://thunderstore.io/c/valheim/p/ValheimModding/Jotunn/).
 
 ## Building

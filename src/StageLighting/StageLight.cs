@@ -8,7 +8,7 @@ namespace StageLighting
     /// Runs one placed light: the spotlight itself, the glowing lenses and the visible beam.
     /// Public fields are filled in on the prefab and copied by Unity to every placed light.
     /// </summary>
-    public class StageLight : MonoBehaviour
+    public class StageLight : MonoBehaviour, Hoverable, Interactable
     {
         /// <summary>Distance from the pivot to the front of the lenses.</summary>
         public const float LensOffset = 0.25f;
@@ -17,11 +17,14 @@ namespace StageLighting
         private const float BeamVisibleDistance = 150f;
         private const float MaxBeamOpacity = 0.35f;
         private const int EdgeRays = 16;
+        private const float FollowDegreesPerSecond = 120f;
+        private const string PanKey = "SL_pan";
+        private const string TiltKey = "SL_tilt";
 
+        public Transform m_yoke;
         public Transform m_head;
         public Light m_light;
         public Renderer m_lens;
-        public Material m_beamMaterial;
 
         [Header("Settings")]
         public Color m_color = new Color(1f, 0.72f, 0.42f);
@@ -32,6 +35,12 @@ namespace StageLighting
 
         private static int[] s_beamTriangles;
         private static int s_solidMask;
+
+        private ZNetView m_nview;
+        private float m_pan, m_tilt;             // as shown
+        private float m_targetPan, m_targetTilt; // as stored
+        private uint m_seenRevision = uint.MaxValue;
+        private bool m_aiming;
 
         private GameObject m_beam;
         private MeshRenderer m_beamRenderer;
@@ -45,15 +54,19 @@ namespace StageLighting
         private void Awake()
         {
             // The build preview has no network data. It stays dark.
-            var nview = GetComponent<ZNetView>();
-            if (nview == null || nview.GetZDO() == null || SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
+            m_nview = GetComponent<ZNetView>();
+            if (Materials.HasScreen)
+            {
+                Materials.RepairShared();
+            }
+            if (!Materials.HasScreen || m_nview == null || m_nview.GetZDO() == null)
             {
                 enabled = false;
                 return;
             }
-            Color glow = m_color * (1.5f * m_dimmer);
-            glow.a = 1f;
-            m_lens.sharedMaterial = new Material(m_lens.sharedMaterial) { color = glow };
+            ReadStoredAim();
+            ApplyAim(m_targetPan, m_targetTilt);
+            m_lens.sharedMaterial = Materials.NewGlow(LensColor);
             CreateBeam();
         }
 
@@ -82,6 +95,124 @@ namespace StageLighting
                 Destroy(m_beamRenderer.sharedMaterial);
                 Destroy(m_beamMesh);
                 Destroy(m_beam);
+            }
+        }
+
+        private Color LensColor
+        {
+            get
+            {
+                Color c = m_color * (1.5f * m_dimmer);
+                c.a = 1f;
+                return c;
+            }
+        }
+
+        // A line of sight crosses each shell of the beam twice, once going in and once coming out.
+        private Color BeamColor
+        {
+            get
+            {
+                Color c = m_color;
+                c.a = MaxBeamOpacity * m_beamVisibility * m_dimmer / (2f * BeamShape.Shells);
+                return c;
+            }
+        }
+
+        public string GetHoverName() => Localization.instance.Localize("$piece_sl_parcan");
+
+        public float GetHoverOffset() => 0f;
+
+        public string GetHoverText()
+        {
+            string action = PrivateArea.CheckAccess(transform.position, 0f, false)
+                ? "[<color=yellow><b>$KEY_Use</b></color>] $sl_aim"
+                : "$piece_noaccess";
+            return Localization.instance.Localize("$piece_sl_parcan\n" + action);
+        }
+
+        public bool Interact(Humanoid user, bool hold, bool alt)
+        {
+            // Shift+Use is kept free for the settings dialog.
+            if (hold || alt || user != Player.m_localPlayer || !m_nview.IsValid() || !PrivateArea.CheckAccess(transform.position))
+            {
+                return false;
+            }
+            TurretMode.Begin(this);
+            return false;
+        }
+
+        public bool UseItem(Humanoid user, ItemDrop.ItemData item) => false;
+
+        internal void GetAim(out float pan, out float tilt)
+        {
+            pan = m_targetPan;
+            tilt = m_targetTilt;
+        }
+
+        /// <summary>Hides the beam from the player who is aiming, because they look through it.</summary>
+        internal void SetAiming(bool aiming)
+        {
+            m_aiming = aiming;
+            m_beamRenderer.enabled = !aiming;
+            if (!aiming)
+            {
+                UpdateBeam();
+            }
+        }
+
+        internal void ApplyAim(float pan, float tilt)
+        {
+            m_pan = pan;
+            m_tilt = tilt;
+            AimMath.ToJoints(AimMath.Direction(pan, tilt), out float yokeRoll, out float headTilt);
+            m_yoke.localRotation = Quaternion.Euler(0f, 0f, yokeRoll);
+            m_head.localRotation = Quaternion.Euler(headTilt, 0f, 0f);
+        }
+
+        /// <summary>Stores the current aim in the world and sends it to other players.</summary>
+        internal void SaveAim()
+        {
+            if (!m_nview.IsValid())
+            {
+                return;
+            }
+            if (!m_nview.IsOwner())
+            {
+                m_nview.ClaimOwnership();
+            }
+            m_targetPan = m_pan;
+            m_targetTilt = m_tilt;
+            m_nview.GetZDO().Set(PanKey, m_pan);
+            m_nview.GetZDO().Set(TiltKey, m_tilt);
+        }
+
+        private void ReadStoredAim()
+        {
+            ZDO zdo = m_nview.GetZDO();
+            m_seenRevision = zdo.DataRevision;
+            m_targetPan = zdo.GetFloat(PanKey);
+            m_targetTilt = zdo.GetFloat(TiltKey);
+        }
+
+        // Follows another player's aiming smoothly.
+        private void Update()
+        {
+            if (m_aiming || !m_nview.IsValid())
+            {
+                return;
+            }
+            if (m_nview.GetZDO().DataRevision != m_seenRevision)
+            {
+                ReadStoredAim();
+            }
+            if (m_pan != m_targetPan || m_tilt != m_targetTilt)
+            {
+                float step = FollowDegreesPerSecond * Time.deltaTime;
+                float pan = Mathf.MoveTowardsAngle(m_pan, m_targetPan, step);
+                bool arrived = Mathf.Abs(Mathf.DeltaAngle(pan, m_targetPan)) < 0.01f;
+                ApplyAim(arrived ? m_targetPan : pan, Mathf.MoveTowards(m_tilt, m_targetTilt, step));
+                UpdateBeam();
             }
         }
 
@@ -119,10 +250,7 @@ namespace StageLighting
             m_beamRenderer.shadowCastingMode = ShadowCastingMode.Off;
             m_beamRenderer.receiveShadows = false;
 
-            // A line of sight crosses each shell twice, once going in and once coming out.
-            Color c = m_color;
-            c.a = MaxBeamOpacity * m_beamVisibility * m_dimmer / (2f * BeamShape.Shells);
-            m_beamRenderer.sharedMaterial = new Material(m_beamMaterial) { color = c };
+            m_beamRenderer.sharedMaterial = Materials.NewGlow(BeamColor);
         }
 
         private IEnumerator RefreshBeam()
@@ -133,9 +261,12 @@ namespace StageLighting
             {
                 Camera camera = Utils.GetMainCamera();
                 bool near = camera != null && Vector3.Distance(camera.transform.position, transform.position) < BeamVisibleDistance;
-                m_beamRenderer.enabled = near;
+                m_beamRenderer.enabled = near && !m_aiming;
                 if (near)
                 {
+                    Materials.RepairShared();
+                    Materials.RepairGlow(m_lens.sharedMaterial, LensColor);
+                    Materials.RepairGlow(m_beamRenderer.sharedMaterial, BeamColor);
                     UpdateBeam();
                 }
                 yield return new WaitForSeconds(BeamRefreshSeconds * Random.Range(0.8f, 1.2f));

@@ -28,6 +28,7 @@ namespace StageLighting
             CustomLocalization localization = LocalizationManager.Instance.GetLocalization();
             localization.AddTranslation("English", "piece_sl_parcan", "Par Can Light");
             localization.AddTranslation("English", "piece_sl_parcan_desc", "A stage light on a yoke. Mounts by its back.");
+            localization.AddTranslation("English", "sl_aim", "Aim");
 
             var piece = new CustomPiece(PrefabName, true, config);
             Build(piece.PiecePrefab);
@@ -39,22 +40,8 @@ namespace StageLighting
         // replaced by the model and its collider is kept.
         private static void Build(GameObject root)
         {
-            Material standard = root.GetComponent<MeshRenderer>().sharedMaterial;
             Object.DestroyImmediate(root.GetComponent<MeshRenderer>());
             Object.DestroyImmediate(root.GetComponent<MeshFilter>());
-
-            var body = new Material(standard) { name = "SL_Body", color = new Color(0.045f, 0.045f, 0.05f) };
-            body.SetFloat("_Glossiness", 0.45f);
-            body.SetFloat("_Metallic", 0f);
-
-            // Unlit and coloured per vertex. Part of every Unity build, so no asset bundle is needed.
-            Shader glowShader = Shader.Find("Sprites/Default");
-            if (glowShader == null)
-            {
-                Plugin.Log.LogWarning("Glow shader not found, lenses and beams will look wrong");
-            }
-            Material glow = glowShader != null ? new Material(glowShader) : new Material(standard);
-            glow.name = "SL_Glow";
 
             ObjModel model;
             using (var reader = new StreamReader(Resource("parcan.obj")))
@@ -63,9 +50,9 @@ namespace StageLighting
             }
 
             // The yoke rolls around Z and the head tilts around X: together they aim anywhere.
-            Transform yoke = AddPart(root.transform, "yoke", model, body).transform;
-            Transform head = AddPart(yoke, "head", model, body).transform;
-            Renderer lens = AddPart(head, "lens", model, new Material(glow) { color = new Color(0.25f, 0.25f, 0.25f) });
+            Transform yoke = AddPart(root.transform, "yoke", model, Materials.Body).transform;
+            Transform head = AddPart(yoke, "head", model, Materials.Body).transform;
+            Renderer lens = AddPart(head, "lens", model, Materials.DarkLens);
 
             var snap = new GameObject("Back") { tag = "snappoint" };
             snap.transform.SetParent(root.transform, false);
@@ -84,10 +71,10 @@ namespace StageLighting
             lod.m_lightDistance = 100f;
             lod.m_shadowDistance = 40f;
 
+            stageLight.m_yoke = yoke;
             stageLight.m_head = head;
             stageLight.m_light = light;
             stageLight.m_lens = lens;
-            stageLight.m_beamMaterial = glow;
 
             var wear = root.AddComponent<WearNTear>();
             wear.m_materialType = WearNTear.MaterialType.Iron;
