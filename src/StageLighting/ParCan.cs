@@ -29,6 +29,7 @@ namespace StageLighting
             localization.AddTranslation("English", "piece_sl_parcan", "Par Can Light");
             localization.AddTranslation("English", "piece_sl_parcan_desc", "A stage light on a yoke. Mounts by its back.");
             localization.AddTranslation("English", "sl_aim", "Aim");
+            localization.AddTranslation("English", "sl_configure", "Configure");
 
             var piece = new CustomPiece(PrefabName, true, config);
             Build(piece.PiecePrefab);
@@ -63,10 +64,9 @@ namespace StageLighting
             var light = lightObject.AddComponent<Light>();
             var stageLight = root.AddComponent<StageLight>();
             light.type = LightType.Spot;
-            light.color = stageLight.m_color;
-            light.intensity = 3f * stageLight.m_dimmer;
             light.shadows = LightShadows.Soft;
-            StageLight.ShapeSpotlight(light, stageLight.m_beamDistance, stageLight.m_coneAngle);
+            var defaults = new LightSettings();
+            StageLight.ShapeSpotlight(light, defaults.Distance, defaults.Cone);
             var lod = lightObject.AddComponent<LightLod>();
             lod.m_lightDistance = 100f;
             lod.m_shadowDistance = 40f;

@@ -7,6 +7,10 @@ under Lighting in the hammer menu.
 To aim it, put the hammer away, look at the light and press Use. The view moves to the light, and a
 red laser shows where it points. Hold Shift to snap to 0, 26, 45 and 90 degrees. Press Use or Escape
 when done.
+
+Shift+Use opens the settings: color (red, green, blue, white and amber sliders, or a hex value),
+dimmer, strobe and pulses by BPM, beam distance, cone angle and beam visibility. With React to fog,
+beams get stronger in thick weather and fainter in clear air. The settings are saved with the world.
  Everyone on a server needs the mod.
 Requires [Jötunn](https://thunderstore.io/c/valheim/p/ValheimModding/Jotunn/).
 

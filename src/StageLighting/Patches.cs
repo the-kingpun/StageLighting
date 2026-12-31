@@ -40,8 +40,8 @@ namespace StageLighting
             }
         }
 
-        // Escape leaves turret mode instead of opening the menu.
+        // Escape leaves turret mode or closes the settings instead of opening the menu.
         [HarmonyPatch(typeof(Menu), "Update"), HarmonyPrefix]
-        private static bool HoldMenu() => !TurretMode.Active || Game.instance.IsShuttingDown();
+        private static bool HoldMenu() => !(TurretMode.Active || ConfigDialog.HoldsMenu) || Game.instance.IsShuttingDown();
     }
 }

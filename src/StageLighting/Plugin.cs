@@ -12,18 +12,23 @@ namespace StageLighting
     public class Plugin : BaseUnityPlugin
     {
         public const string Guid = "thekingpun.stagelighting";
-        public const string Version = "0.2.1";
+        public const string Version = "0.3.0";
 
         internal static ManualLogSource Log;
 
         private void Awake()
         {
             Log = Logger;
+            Fog.Init(Config);
             new Harmony(Guid).PatchAll();
             PrefabManager.OnVanillaPrefabsAvailable += AddPieces;
         }
 
-        private void OnDestroy() => TurretMode.End();
+        private void OnDestroy()
+        {
+            TurretMode.End();
+            ConfigDialog.Close();
+        }
 
         private static void AddPieces()
         {

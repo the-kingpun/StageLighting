@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Collections.Generic;
+using HarmonyLib;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -21,6 +22,8 @@ namespace StageLighting
         private const float FollowDegreesPerSecond = 120f;
         private const string PanKey = "SL_pan";
         private const string TiltKey = "SL_tilt";
+        private const string SettingsKey = "SL_settings";
+        private const float FullIntensity = 3f;
 
         public Transform m_yoke;
         public Transform m_head;
@@ -29,12 +32,9 @@ namespace StageLighting
         public LODGroup m_lodGroup;
         public Renderer[] m_parts;
 
-        [Header("Settings")]
-        public Color m_color = new Color(1f, 0.72f, 0.42f);
-        [Range(0f, 1f)] public float m_dimmer = 1f;
-        [Range(0f, 1f)] public float m_beamVisibility = 0.5f;
-        public float m_beamDistance = 20f;
-        public float m_coneAngle = 30f;
+        // The game fades lights in and out by distance and remembers their full range here.
+        private static readonly AccessTools.FieldRef<LightLod, float> s_fullRange =
+            AccessTools.FieldRefAccess<LightLod, float>("m_baseRange");
 
         private static int[] s_beamTriangles;
         private static int s_solidMask;
@@ -48,6 +48,15 @@ namespace StageLighting
         private uint m_seenRevision = uint.MaxValue;
         private bool m_aiming;
 
+        private LightSettings m_settings = new LightSettings();
+        private byte[] m_storedSettings;
+        private bool m_configuring;
+        private Color m_color;
+        private float m_level;             // brightness right now, from the dimmer and strobe
+        private float m_fogStrength = 1f;  // moves towards the target, as weather changes slowly
+        private float m_fogTarget = 1f;
+        private bool m_beamChanged;
+
         private GameObject m_beam;
         private MeshRenderer m_beamRenderer;
         private Mesh m_beamMesh;
@@ -55,7 +64,8 @@ namespace StageLighting
         private Color[] m_beamColors;
         private readonly float[] m_edgeLengths = new float[EdgeRays];
         private readonly float[] m_newEdgeLengths = new float[EdgeRays];
-        private float m_centerLength;
+        private float m_centerLength = -1f;
+        private bool m_hasTriangles;
 
         private void Awake()
         {
@@ -70,10 +80,12 @@ namespace StageLighting
                 enabled = false;
                 return;
             }
-            ReadStoredAim();
+            ReadStored();
             ApplyAim(m_targetPan, m_targetTilt);
             m_lens.sharedMaterial = Materials.NewGlow(LensColor);
             CreateBeam();
+            ApplySettings();
+            m_fogStrength = m_fogTarget;
             KeepOwnModel();
         }
 
@@ -109,7 +121,7 @@ namespace StageLighting
         {
             get
             {
-                Color c = m_color * (1.5f * m_dimmer);
+                Color c = Color.Lerp(new Color(0.04f, 0.04f, 0.04f), m_color * 1.5f, m_level);
                 c.a = 1f;
                 return c;
             }
@@ -120,8 +132,10 @@ namespace StageLighting
         {
             get
             {
-                Color c = m_color;
-                c.a = MaxBeamOpacity * m_beamVisibility * m_dimmer / (2f * BeamShape.Shells);
+                // Dark colours make a faint beam. Drawn as they are, they would darken what is behind.
+                float peak = m_color.maxColorComponent;
+                Color c = peak > 0f ? m_color / peak : Color.black;
+                c.a = MaxBeamOpacity * peak * m_settings.BeamVisibility / 100f * m_level * m_fogStrength / (2f * BeamShape.Shells);
                 return c;
             }
         }
@@ -133,23 +147,116 @@ namespace StageLighting
         public string GetHoverText()
         {
             string action = PrivateArea.CheckAccess(transform.position, 0f, false)
-                ? "[<color=yellow><b>$KEY_Use</b></color>] $sl_aim"
+                ? "[<color=yellow><b>$KEY_Use</b></color>] $sl_aim\n[<color=yellow><b>$KEY_AltPlace + $KEY_Use</b></color>] $sl_configure"
                 : "$piece_noaccess";
             return Localization.instance.Localize("$piece_sl_parcan\n" + action);
         }
 
         public bool Interact(Humanoid user, bool hold, bool alt)
         {
-            // Shift+Use is kept free for the settings dialog.
-            if (hold || alt || user != Player.m_localPlayer || !m_nview.IsValid() || !PrivateArea.CheckAccess(transform.position))
+            if (hold || user != Player.m_localPlayer || !m_nview.IsValid() || !PrivateArea.CheckAccess(transform.position))
             {
                 return false;
             }
-            TurretMode.Begin(this);
+            if (alt)
+            {
+                ConfigDialog.Open(this);
+            }
+            else
+            {
+                TurretMode.Begin(this);
+            }
             return false;
         }
 
         public bool UseItem(Humanoid user, ItemDrop.ItemData item) => false;
+
+        /// <summary>
+        /// Gives the settings to the dialog to change. Until EndConfiguring, changes by other
+        /// players are not picked up.
+        /// </summary>
+        internal LightSettings BeginConfiguring()
+        {
+            m_configuring = true;
+            return m_settings;
+        }
+
+        internal void EndConfiguring()
+        {
+            SaveSettings();
+            m_configuring = false;
+        }
+
+        /// <summary>Stores the settings in the world and sends them to other players.</summary>
+        internal void SaveSettings()
+        {
+            byte[] bytes = m_settings.ToBytes();
+            if (!m_nview.IsValid() || SameBytes(bytes, m_storedSettings ?? new LightSettings().ToBytes()))
+            {
+                return;
+            }
+            if (!m_nview.IsOwner())
+            {
+                m_nview.ClaimOwnership();
+            }
+            m_storedSettings = bytes;
+            m_nview.GetZDO().Set(SettingsKey, bytes);
+        }
+
+        /// <summary>Shows the current settings on the light.</summary>
+        internal void ApplySettings()
+        {
+            m_color = m_settings.Color;
+            m_light.color = m_color;
+            ShapeSpotlight(m_light, m_settings.Distance, m_settings.Cone);
+            s_fullRange(m_light.GetComponent<LightLod>()) = m_light.range;
+            if (!m_light.enabled)
+            {
+                m_light.range = 0f; // faded out by distance, and will fade in from nothing
+            }
+            m_beamChanged = true;
+            UpdateFogTarget();
+            UpdateGlow();
+            if (m_centerLength >= 0f)
+            {
+                UpdateBeam();
+            }
+        }
+
+        private void UpdateFogTarget() =>
+            m_fogTarget = m_settings.ReactToFog ? Fog.StrengthAt(transform.position) : 1f;
+
+        private void UpdateGlow()
+        {
+            m_level = m_settings.LevelAt(ZNet.instance != null ? ZNet.instance.GetTimeSeconds() : 0.0);
+            m_light.intensity = FullIntensity * m_level;
+            SetColor(m_lens.sharedMaterial, LensColor);
+            SetColor(m_beamRenderer.sharedMaterial, BeamColor);
+        }
+
+        private static void SetColor(Material material, Color color)
+        {
+            if (material.color != color)
+            {
+                material.color = color;
+            }
+        }
+
+        private static bool SameBytes(byte[] a, byte[] b)
+        {
+            if (a == null || b == null || a.Length != b.Length)
+            {
+                return a == b;
+            }
+            for (int i = 0; i < a.Length; i++)
+            {
+                if (a[i] != b[i])
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
 
         internal void GetAim(out float pan, out float tilt)
         {
@@ -194,25 +301,47 @@ namespace StageLighting
             m_nview.GetZDO().Set(TiltKey, m_tilt);
         }
 
-        private void ReadStoredAim()
+        /// <summary>Reads what is stored. True if the settings are different from before.</summary>
+        private bool ReadStored()
         {
             ZDO zdo = m_nview.GetZDO();
             m_seenRevision = zdo.DataRevision;
-            m_targetPan = zdo.GetFloat(PanKey);
-            m_targetTilt = zdo.GetFloat(TiltKey);
+            if (!m_aiming)
+            {
+                m_targetPan = zdo.GetFloat(PanKey);
+                m_targetTilt = zdo.GetFloat(TiltKey);
+            }
+            byte[] bytes = zdo.GetByteArray(SettingsKey);
+            if (m_configuring || SameBytes(bytes, m_storedSettings))
+            {
+                return false;
+            }
+            m_storedSettings = bytes;
+            m_settings = LightSettings.FromBytes(bytes);
+            return true;
         }
 
-        // Follows another player's aiming smoothly.
         private void Update()
         {
-            if (m_aiming || !m_nview.IsValid())
+            if (!m_nview.IsValid())
             {
                 return;
             }
-            if (m_nview.GetZDO().DataRevision != m_seenRevision)
+            if (m_nview.GetZDO().DataRevision != m_seenRevision && ReadStored())
             {
-                ReadStoredAim();
+                ApplySettings();
             }
+            m_fogStrength = Mathf.MoveTowards(m_fogStrength, m_fogTarget, Time.deltaTime);
+            UpdateGlow();
+            if (!m_aiming)
+            {
+                FollowStoredAim();
+            }
+        }
+
+        // Follows another player's aiming smoothly.
+        private void FollowStoredAim()
+        {
             if (m_pan != m_targetPan || m_tilt != m_targetTilt)
             {
                 float step = FollowDegreesPerSecond * Time.deltaTime;
@@ -267,6 +396,7 @@ namespace StageLighting
             while (true)
             {
                 KeepOwnModel();
+                UpdateFogTarget();
                 Camera camera = Utils.GetMainCamera();
                 bool near = camera != null && Vector3.Distance(camera.transform.position, transform.position) < BeamVisibleDistance;
                 m_beamRenderer.enabled = near && !m_aiming;
@@ -332,10 +462,10 @@ namespace StageLighting
         private void UpdateBeam()
         {
             Vector3 origin = m_head.TransformPoint(0f, 0f, LensOffset);
-            float center = FreeDistance(origin, m_head.forward, m_beamDistance);
-            bool changed = Mathf.Abs(center - m_centerLength) > 0.05f;
+            float center = FreeDistance(origin, m_head.forward, m_settings.Distance);
+            bool changed = m_beamChanged || Mathf.Abs(center - m_centerLength) > 0.05f;
 
-            float spread = Mathf.Tan(m_coneAngle * 0.5f * Mathf.Deg2Rad);
+            float spread = Mathf.Tan(m_settings.Cone * 0.5f * Mathf.Deg2Rad);
             float slope = Mathf.Sqrt(1f + spread * spread);
             for (int i = 0; i < EdgeRays; i++)
             {
@@ -343,7 +473,7 @@ namespace StageLighting
                 var side = new Vector3(Mathf.Cos(a), Mathf.Sin(a), 0f);
                 Vector3 start = origin + m_head.TransformDirection(side * BeamShape.LensRadius);
                 Vector3 direction = m_head.TransformDirection((side * spread + Vector3.forward) / slope);
-                m_newEdgeLengths[i] = FreeDistance(start, direction, m_beamDistance * slope) / slope;
+                m_newEdgeLengths[i] = FreeDistance(start, direction, m_settings.Distance * slope) / slope;
                 changed |= Mathf.Abs(m_newEdgeLengths[i] - m_edgeLengths[i]) > 0.05f;
             }
 
@@ -352,14 +482,15 @@ namespace StageLighting
             {
                 return;
             }
-            bool first = m_centerLength < 0f;
+            m_beamChanged = false;
             m_centerLength = center;
             m_newEdgeLengths.CopyTo(m_edgeLengths, 0);
-            BeamShape.Fill(m_beamVertices, m_beamColors, m_beamDistance, m_coneAngle, m_centerLength, m_edgeLengths);
+            BeamShape.Fill(m_beamVertices, m_beamColors, m_settings.Distance, m_settings.Cone, m_centerLength, m_edgeLengths);
             m_beamMesh.vertices = m_beamVertices;
             m_beamMesh.colors = m_beamColors;
-            if (first)
+            if (!m_hasTriangles)
             {
+                m_hasTriangles = true;
                 m_beamMesh.triangles = s_beamTriangles;
             }
             m_beamMesh.RecalculateBounds();
