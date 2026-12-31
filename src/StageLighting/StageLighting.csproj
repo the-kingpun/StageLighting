@@ -4,6 +4,8 @@
     <AssemblyName>StageLighting</AssemblyName>
     <RootNamespace>StageLighting</RootNamespace>
     <Version>0.2.0</Version>
+    <Authors>KingpunMods</Authors>
+    <Company>KingpunMods</Company>
     <LangVersion>latest</LangVersion>
     <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
     <!-- Compile against the game's own runtime libraries rather than the .NET Framework's. -->
