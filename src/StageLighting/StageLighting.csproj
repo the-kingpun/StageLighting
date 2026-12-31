@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <AssemblyName>StageLighting</AssemblyName>
+    <RootNamespace>StageLighting</RootNamespace>
+    <Version>0.1.0</Version>
+    <LangVersion>latest</LangVersion>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <!-- Compile against the game's own runtime libraries rather than the .NET Framework's. -->
+    <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
+    <NoStdLib>true</NoStdLib>
+    <MSBuildWarningsAsMessages>MSB3243</MSBuildWarningsAsMessages>
+    <AssemblySearchPaths>{HintPathFromItem};{RawFileName}</AssemblySearchPaths>
+    <!-- Override with the VALHEIM_MANAGED environment variable or -p:VALHEIM_MANAGED=... -->
+    <VALHEIM_MANAGED Condition="'$(VALHEIM_MANAGED)' == ''">D:\Games\Steam\steamapps\common\Valheim\Valheim_Data\Managed</VALHEIM_MANAGED>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <PackageReference Include="BepInEx.Core" Version="5.4.21" />
+    <!-- Only the library: Jotunn's build files expect publicized game assemblies, which we don't need. -->
+    <PackageReference Include="JotunnLib" Version="2.30.3" ExcludeAssets="build" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <GameAssembly Include="mscorlib;System;System.Core;assembly_valheim;assembly_utils;SoftReferenceableAssets;netstandard" />
+    <GameAssembly Include="UnityEngine;UnityEngine.CoreModule;UnityEngine.PhysicsModule;UnityEngine.ImageConversionModule;UnityEngine.AssetBundleModule" />
+    <Reference Include="@(GameAssembly)" HintPath="$(VALHEIM_MANAGED)/%(Identity).dll" Private="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Assets\parcan.obj" LogicalName="parcan.obj" />
+    <EmbeddedResource Include="Assets\parcan_icon.png" LogicalName="parcan_icon.png" />
+  </ItemGroup>
+</Project>
