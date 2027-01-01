@@ -12,6 +12,9 @@ namespace StageLighting
     {
         private const string PrefabName = "SL_ParCan";
 
+        /// <summary>The mounting point, relative to the middle of the light.</summary>
+        public static readonly Vector3 BackPoint = new Vector3(0f, 0f, -0.5f);
+
         public static void Register()
         {
             var config = new PieceConfig
@@ -55,9 +58,12 @@ namespace StageLighting
             Transform head = AddPart(yoke, "head", model, Materials.Body).transform;
             Renderer lens = AddPart(head, "lens", model, Materials.DarkLens);
 
-            var snap = new GameObject("Back") { tag = "snappoint" };
-            snap.transform.SetParent(root.transform, false);
-            snap.transform.localPosition = new Vector3(0f, 0f, -0.5f);
+            foreach (string name in Mounting.SnapNames)
+            {
+                var snap = new GameObject(name) { tag = "snappoint" };
+                snap.transform.SetParent(root.transform, false);
+                snap.transform.localPosition = BackPoint;
+            }
 
             var lightObject = new GameObject("light");
             lightObject.transform.SetParent(head, false);

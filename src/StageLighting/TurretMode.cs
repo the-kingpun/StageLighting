@@ -94,7 +94,7 @@ namespace StageLighting
             }
 
             // No collision test: the view passes through anything around the light.
-            Quaternion rotation = s_light.transform.rotation * Quaternion.Euler(-tilt, pan, 0f);
+            Quaternion rotation = Mounting.LevelFrame(s_light.transform) * Quaternion.Euler(-tilt, pan, 0f);
             camera.SetPositionAndRotation(s_light.transform.position + rotation * CameraOffset, rotation);
             lens.nearClipPlane = 0.05f;
 

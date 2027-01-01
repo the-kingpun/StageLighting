@@ -10,8 +10,8 @@ namespace StageLighting
     /// <summary>The Light Configuration window. Changes show on the light straight away.</summary>
     internal class ConfigDialog : MonoBehaviour
     {
-        private const float Width = 500f, RowHeight = 34f, Margin = 28f, TitleHeight = 66f, FooterHeight = 76f;
-        private const float LabelWidth = 150f, ControlWidth = 220f, ValueWidth = 70f;
+        private const float Width = 550f, RowHeight = 34f, Margin = 28f, TitleHeight = 66f, FooterHeight = 76f;
+        private const float LabelWidth = 200f, ControlWidth = 220f, ValueWidth = 70f;
         private const float MaxPlayerDistance = 15f;
         private const float SaveSeconds = 0.1f;
         private static readonly Color BadInput = new Color(1f, 0.4f, 0.3f);
@@ -129,6 +129,7 @@ namespace StageLighting
 
             AddSlider("Beam distance", LightSettings.MinDistance, LightSettings.MaxDistance, " m", () => m_settings.Distance, v => m_settings.Distance = v);
             AddSlider("Cone angle", LightSettings.MinCone, LightSettings.MaxCone, "°", () => m_settings.Cone, v => m_settings.Cone = v);
+            AddSlider("Light beam feathering", 0f, 100f, "", () => m_settings.Feather, v => m_settings.Feather = v);
             AddSlider("Beam visibility", 0f, 100f, "%", () => m_settings.BeamVisibility, v => m_settings.BeamVisibility = v);
             AddToggle("React to fog", () => m_settings.ReactToFog, v => m_settings.ReactToFog = v);
 

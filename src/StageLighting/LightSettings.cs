@@ -18,7 +18,7 @@ namespace StageLighting
         public const float MinCone = 5f, MaxCone = 90f;
         public const float MinBpm = 1f, MaxBpm = 600f;
 
-        private const byte FormatVersion = 1;
+        private const byte FormatVersion = 2; // 2 added feathering. New values go at the end.
         private static readonly Color AmberLed = new Color(1f, 0.5f, 0f);
 
         public ColorMode ColorMode = ColorMode.Sliders;
@@ -29,6 +29,7 @@ namespace StageLighting
         public float Bpm = 120f;
         public float Distance = 20f;
         public float Cone = 30f;
+        public float Feather = 50f;
         public float BeamVisibility = 50f;
         public bool ReactToFog;
 
@@ -137,6 +138,7 @@ namespace StageLighting
                 w.Write(Cone);
                 w.Write(BeamVisibility);
                 w.Write(ReactToFog);
+                w.Write(Feather);
                 w.Flush();
                 return stream.ToArray();
             }
@@ -153,8 +155,8 @@ namespace StageLighting
             {
                 using (var r = new BinaryReader(new MemoryStream(bytes)))
                 {
-                    r.ReadByte();
-                    return new LightSettings
+                    int version = r.ReadByte();
+                    var settings = new LightSettings
                     {
                         ColorMode = r.ReadByte() == 1 ? ColorMode.Hex : ColorMode.Sliders,
                         Red = Percent(r),
@@ -171,6 +173,11 @@ namespace StageLighting
                         BeamVisibility = Percent(r),
                         ReactToFog = r.ReadBoolean()
                     };
+                    if (version >= 2)
+                    {
+                        settings.Feather = Percent(r);
+                    }
+                    return settings;
                 }
             }
             catch (EndOfStreamException)

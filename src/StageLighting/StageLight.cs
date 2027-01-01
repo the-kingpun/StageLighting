@@ -56,6 +56,8 @@ namespace StageLighting
         private float m_fogStrength = 1f;  // moves towards the target, as weather changes slowly
         private float m_fogTarget = 1f;
         private bool m_beamChanged;
+        private readonly float[] m_shellWeights = new float[BeamShape.Shells];
+        private float m_shellPeak = 1f; // the strongest weight, moved from the mesh to the material
 
         private GameObject m_beam;
         private MeshRenderer m_beamRenderer;
@@ -135,7 +137,7 @@ namespace StageLighting
                 // Dark colours make a faint beam. Drawn as they are, they would darken what is behind.
                 float peak = m_color.maxColorComponent;
                 Color c = peak > 0f ? m_color / peak : Color.black;
-                c.a = MaxBeamOpacity * peak * m_settings.BeamVisibility / 100f * m_level * m_fogStrength / (2f * BeamShape.Shells);
+                c.a = MaxBeamOpacity * peak * m_settings.BeamVisibility / 100f * m_level * m_fogStrength * m_shellPeak / 2f;
                 return c;
             }
         }
@@ -214,6 +216,13 @@ namespace StageLighting
             {
                 m_light.range = 0f; // faded out by distance, and will fade in from nothing
             }
+            m_light.cookie = Feathering.Cookie(m_settings.Feather);
+            Feathering.ShellWeights(m_settings.Feather, m_shellWeights);
+            m_shellPeak = Mathf.Max(m_shellWeights);
+            for (int i = 0; i < m_shellWeights.Length; i++)
+            {
+                m_shellWeights[i] /= m_shellPeak;
+            }
             m_beamChanged = true;
             UpdateFogTarget();
             UpdateGlow();
@@ -279,7 +288,8 @@ namespace StageLighting
         {
             m_pan = pan;
             m_tilt = tilt;
-            AimMath.ToJoints(AimMath.Direction(pan, tilt), out float yokeRoll, out float headTilt);
+            Vector3 direction = Mounting.LevelFrame(transform) * AimMath.Direction(pan, tilt);
+            AimMath.ToJoints(transform.InverseTransformDirection(direction), out float yokeRoll, out float headTilt);
             m_yoke.localRotation = Quaternion.Euler(0f, 0f, yokeRoll);
             m_head.localRotation = Quaternion.Euler(headTilt, 0f, 0f);
         }
@@ -309,7 +319,7 @@ namespace StageLighting
             if (!m_aiming)
             {
                 m_targetPan = zdo.GetFloat(PanKey);
-                m_targetTilt = zdo.GetFloat(TiltKey);
+                m_targetTilt = zdo.GetFloat(TiltKey, Mounting.DefaultTilt(transform));
             }
             byte[] bytes = zdo.GetByteArray(SettingsKey);
             if (m_configuring || SameBytes(bytes, m_storedSettings))
@@ -485,7 +495,7 @@ namespace StageLighting
             m_beamChanged = false;
             m_centerLength = center;
             m_newEdgeLengths.CopyTo(m_edgeLengths, 0);
-            BeamShape.Fill(m_beamVertices, m_beamColors, m_settings.Distance, m_settings.Cone, m_centerLength, m_edgeLengths);
+            BeamShape.Fill(m_beamVertices, m_beamColors, m_settings.Distance, m_settings.Cone, m_shellWeights, m_centerLength, m_edgeLengths);
             m_beamMesh.vertices = m_beamVertices;
             m_beamMesh.colors = m_beamColors;
             if (!m_hasTriangles)

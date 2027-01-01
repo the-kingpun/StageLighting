@@ -1,7 +1,7 @@
 {
   "name": "StageLighting",
   "author": "KingpunMods",
-  "version_number": "0.3.0",
+  "version_number": "0.4.0",
   "website_url": "https://github.com/the-kingpun/StageLighting",
   "description": "Configurable stage lights for atmospheric and architectural lighting.",
   "dependencies": [

@@ -19,9 +19,10 @@ namespace StageLighting
         public static float RadiusAt(float distance, float coneAngle) =>
             LensRadius + distance * Mathf.Tan(coneAngle * 0.5f * Mathf.Deg2Rad);
 
+        /// <param name="weights">Strength of each shell, where the strongest is 1.</param>
         /// <param name="edgeLengths">Free distance along the outside of the cone, evenly spaced around it.</param>
         /// <param name="centerLength">Free distance along the middle of the beam.</param>
-        public static void Fill(Vector3[] vertices, Color[] colors, float range, float coneAngle, float centerLength, float[] edgeLengths)
+        public static void Fill(Vector3[] vertices, Color[] colors, float range, float coneAngle, float[] weights, float centerLength, float[] edgeLengths)
         {
             int v = 0;
             for (int shell = 1; shell <= Shells; shell++)
@@ -45,7 +46,7 @@ namespace StageLighting
                         float r = RadiusAt(d, coneAngle);
                         float fade = 1f - d / range;
                         vertices[v] = new Vector3(cos * r, sin * r, d);
-                        colors[v] = new Color(1f, 1f, 1f, fade * fade * Mathf.Sqrt(LensRadius / r));
+                        colors[v] = new Color(1f, 1f, 1f, weights[shell - 1] * fade * fade * Mathf.Sqrt(LensRadius / r));
                         v++;
                     }
                 }
