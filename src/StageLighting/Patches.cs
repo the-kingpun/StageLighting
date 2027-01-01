@@ -4,7 +4,7 @@ using UnityEngine.UI;
 
 namespace StageLighting
 {
-    /// <summary>Hands the camera and controls to turret mode while the local player is aiming.</summary>
+    /// <summary>Hands the camera and controls to turret mode while the local player is aiming, and hooks up messages.</summary>
     [HarmonyPatch]
     internal static class Patches
     {
@@ -43,5 +43,8 @@ namespace StageLighting
         // Escape leaves turret mode or closes the settings instead of opening the menu.
         [HarmonyPatch(typeof(Menu), "Update"), HarmonyPrefix]
         private static bool HoldMenu() => !(TurretMode.Active || ConfigDialog.HoldsMenu) || Game.instance.IsShuttingDown();
+
+        [HarmonyPatch(typeof(Game), "Start"), HarmonyPostfix]
+        private static void RegisterMessages() => LinkGroups.Register();
     }
 }

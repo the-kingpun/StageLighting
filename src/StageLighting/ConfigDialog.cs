@@ -13,8 +13,15 @@ namespace StageLighting
         private const float Width = 550f, RowHeight = 34f, Margin = 28f, TitleHeight = 66f, FooterHeight = 76f;
         private const float LabelWidth = 200f, ControlWidth = 220f, ValueWidth = 70f;
         private const float MaxPlayerDistance = 15f;
-        private const float SaveSeconds = 0.1f;
+        private const float SaveSeconds = 0.1f, LinkedSaveSeconds = 0.25f; // linked lights all send their changes
         private static readonly Color BadInput = new Color(1f, 0.4f, 0.3f);
+
+        private static readonly Color NoteColor = new Color(1f, 1f, 1f, 0.6f);
+
+        // What Copy took, kept until the game closes.
+        private static byte[] s_copied;
+        private static float s_copiedPan, s_copiedTilt;
+        private static bool s_includePosition;
 
         private static ConfigDialog s_open;
         private static int s_closedFrame = -10;
@@ -27,13 +34,14 @@ namespace StageLighting
 
         private readonly List<Row> m_rows = new List<Row>();
         private StageLight m_light;
-        private LightSettings m_settings;
         private Action m_showSettings; // puts the current settings into the controls
         private bool m_showing;
-        private bool m_unsaved;
-        private float m_nextSave;
+        private bool m_unsaved, m_unshown; // on the light itself, and on the lights linked with it
+        private float m_nextSave, m_nextShow;
         private Image m_swatch;
-        private Text m_fogText;
+        private Text m_fogText, m_groupText;
+
+        private LightSettings m_settings => m_light.Settings;
 
         /// <summary>True while open, and just after, so that the closing Escape doesn't open the menu.</summary>
         public static bool HoldsMenu => s_open != null || Time.frameCount - s_closedFrame <= 1;
@@ -45,8 +53,8 @@ namespace StageLighting
                 new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-Width / 2f - 60f, 0f), Width, 600f, true);
             s_open = panel.AddComponent<ConfigDialog>();
             s_open.m_light = light;
-            s_open.m_settings = light.BeginConfiguring();
             s_open.Build();
+            light.BeginConfiguring();
             GUIManager.BlockInput(true);
         }
 
@@ -55,6 +63,16 @@ namespace StageLighting
             if (s_open != null)
             {
                 DestroyImmediate(s_open.gameObject);
+            }
+        }
+
+        /// <summary>Shows how many lights are linked, and the settings if the light took over the group's.</summary>
+        public static void GroupAnswered(StageLight light, int others)
+        {
+            if (s_open != null && s_open.m_light == light && s_open.gameObject.activeInHierarchy)
+            {
+                s_open.ShowSettings();
+                s_open.m_groupText.text = others == 0 ? "1 light in group" : others + 1 + " lights in group";
             }
         }
 
@@ -79,10 +97,16 @@ namespace StageLighting
                 Destroy(gameObject);
                 return;
             }
+            if (m_unshown && Time.time >= m_nextShow)
+            {
+                m_unshown = false;
+                m_nextShow = Time.time + SaveSeconds;
+                m_light.ShowOnGroup();
+            }
             if (m_unsaved && Time.time >= m_nextSave)
             {
                 m_unsaved = false;
-                m_nextSave = Time.time + SaveSeconds;
+                m_nextSave = Time.time + (m_light.Group != 0 ? LinkedSaveSeconds : SaveSeconds);
                 m_light.SaveSettings();
             }
             m_fogText.text = "now x" + Fog.StrengthAt(m_light.transform.position).ToString("0.0", CultureInfo.InvariantCulture);
@@ -131,7 +155,15 @@ namespace StageLighting
             AddSlider("Cone angle", LightSettings.MinCone, LightSettings.MaxCone, "°", () => m_settings.Cone, v => m_settings.Cone = v);
             AddSlider("Light beam feathering", 0f, 100f, "", () => m_settings.Feather, v => m_settings.Feather = v);
             AddSlider("Beam visibility", 0f, 100f, "%", () => m_settings.BeamVisibility, v => m_settings.BeamVisibility = v);
-            AddToggle("React to fog", () => m_settings.ReactToFog, v => m_settings.ReactToFog = v);
+            RectTransform fog = AddRow("React to fog", null);
+            AddToggle(fog, LabelWidth, () => m_settings.ReactToFog, v =>
+            {
+                m_settings.ReactToFog = v;
+                Changed();
+            });
+            m_fogText = AddNote(fog, LabelWidth + 40f);
+            AddGroupRow();
+            AddCopyRow();
 
             var close = GUIManager.Instance.CreateButton("Close", transform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
                 new Vector2(0f, 40f), 140f, 40f).GetComponent<Button>();
@@ -168,7 +200,7 @@ namespace StageLighting
 
         private void Changed()
         {
-            m_unsaved = true;
+            m_unsaved = m_unshown = true;
             m_swatch.color = m_settings.Color;
             m_light.ApplySettings();
         }
@@ -235,9 +267,7 @@ namespace StageLighting
         private void AddField(string label, int maxLength, Func<string> get, Func<string, bool> set, Func<bool> visible)
         {
             RectTransform row = AddRow(label, visible);
-            var field = GUIManager.Instance.CreateInputField(row, Vector2.zero, Vector2.zero, Vector2.zero, InputField.ContentType.Standard, null, 16, 110f, 28f).GetComponent<InputField>();
-            field.characterLimit = maxLength;
-            Place((RectTransform)field.transform, LabelWidth, 3f, 110f, 28f);
+            InputField field = CreateField(row, maxLength);
             Color normal = field.textComponent.color;
             field.onValueChanged.AddListener(text =>
             {
@@ -266,9 +296,8 @@ namespace StageLighting
             }
         }
 
-        private void AddToggle(string label, Func<bool> get, Action<bool> set)
+        private void AddToggle(RectTransform row, float x, Func<bool> get, Action<bool> set)
         {
-            RectTransform row = AddRow(label, null);
             var toggle = GUIManager.Instance.CreateToggle(row, 26f, 26f).GetComponent<Toggle>();
             toggle.transform.localScale = Vector3.one;
             Transform placeholder = toggle.transform.Find("Label");
@@ -276,18 +305,95 @@ namespace StageLighting
             {
                 Destroy(placeholder.gameObject);
             }
-            Place((RectTransform)toggle.transform, LabelWidth, 4f, 26f, 26f);
-            m_fogText = AddText(row, "", 16, new Color(1f, 1f, 1f, 0.6f), TextAnchor.MiddleLeft);
-            Place(m_fogText.rectTransform, LabelWidth + 40f, 0f, 120f, RowHeight);
+            Place((RectTransform)toggle.transform, x, 4f, 26f, 26f);
             toggle.onValueChanged.AddListener(v =>
             {
                 if (!m_showing)
                 {
                     set(v);
-                    Changed();
                 }
             });
             m_showSettings += () => toggle.isOn = get();
+        }
+
+        // The number counts when the field is left. Otherwise typing 12 would join group 1 first.
+        private void AddGroupRow()
+        {
+            RectTransform row = AddRow("Link group", null);
+            InputField field = CreateField(row, 4);
+            field.contentType = InputField.ContentType.IntegerNumber;
+            m_groupText = AddNote(row, LabelWidth + 126f);
+            field.onEndEdit.AddListener(text =>
+            {
+                text = text.Trim();
+                int group = 0;
+                bool ok = text.Length == 0 || int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out group);
+                if (ok && m_light != null && group != m_light.Group)
+                {
+                    m_groupText.text = group == 0 ? "Not linked" : "";
+                    m_light.JoinGroup(group);
+                }
+                ShowGroup();
+            });
+            m_groupText.text = m_light.Group == 0 ? "Not linked" : "";
+            m_showSettings += ShowGroup;
+
+            void ShowGroup()
+            {
+                if (m_light != null)
+                {
+                    field.text = m_light.Group.ToString(CultureInfo.InvariantCulture);
+                }
+            }
+        }
+
+        private void AddCopyRow()
+        {
+            RectTransform row = AddRow("", null);
+            Button copy = AddButton(row, "Copy", 0f);
+            Button paste = AddButton(row, "Paste", 98f);
+            paste.interactable = s_copied != null;
+            copy.onClick.AddListener(() =>
+            {
+                s_copied = m_settings.ToBytes();
+                m_light.GetAim(out s_copiedPan, out s_copiedTilt);
+                paste.interactable = true;
+            });
+            paste.onClick.AddListener(() =>
+            {
+                m_light.ReplaceSettings(s_copied);
+                if (s_includePosition)
+                {
+                    m_light.SetAim(s_copiedPan, s_copiedTilt);
+                }
+                Changed();
+                ShowSettings();
+            });
+            AddToggle(row, LabelWidth, () => s_includePosition, v => s_includePosition = v);
+            Text label = AddText(row, "Include position", 18, Color.white, TextAnchor.MiddleLeft);
+            Place(label.rectTransform, LabelWidth + 40f, 0f, 200f, RowHeight);
+        }
+
+        private static Button AddButton(RectTransform row, string label, float x)
+        {
+            var button = GUIManager.Instance.CreateButton(label, row, Vector2.zero, Vector2.zero, Vector2.zero, 90f, 30f).GetComponent<Button>();
+            Place((RectTransform)button.transform, x, 2f, 90f, 30f);
+            return button;
+        }
+
+        private static InputField CreateField(RectTransform row, int maxLength)
+        {
+            var field = GUIManager.Instance.CreateInputField(row, Vector2.zero, Vector2.zero, Vector2.zero, InputField.ContentType.Standard, null, 16, 110f, 28f).GetComponent<InputField>();
+            field.characterLimit = maxLength;
+            Place((RectTransform)field.transform, LabelWidth, 3f, 110f, 28f);
+            return field;
+        }
+
+        private static Text AddNote(RectTransform row, float x)
+        {
+            Text text = AddText(row, "", 16, NoteColor, TextAnchor.MiddleLeft);
+            Place(text.rectTransform, x, 0f, Width - 2f * Margin - x, RowHeight);
+            return text;
         }
 
         private static Text AddText(Transform parent, string content, int size, Color color, TextAnchor alignment)

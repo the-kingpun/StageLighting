@@ -10,7 +10,7 @@ namespace StageLighting
     /// <summary>Builds the par can prefab and adds it to the hammer.</summary>
     internal static class ParCan
     {
-        private const string PrefabName = "SL_ParCan";
+        internal const string PrefabName = "SL_ParCan";
 
         /// <summary>The mounting point, relative to the middle of the light.</summary>
         public static readonly Vector3 BackPoint = new Vector3(0f, 0f, -0.5f);

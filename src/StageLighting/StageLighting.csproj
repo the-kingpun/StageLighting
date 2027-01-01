@@ -3,7 +3,7 @@
     <TargetFramework>net48</TargetFramework>
     <AssemblyName>StageLighting</AssemblyName>
     <RootNamespace>StageLighting</RootNamespace>
-    <Version>0.4.0</Version>
+    <Version>0.5.0</Version>
     <Authors>KingpunMods</Authors>
     <Company>KingpunMods</Company>
     <LangVersion>latest</LangVersion>

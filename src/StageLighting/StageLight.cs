@@ -22,7 +22,8 @@ namespace StageLighting
         private const float FollowDegreesPerSecond = 120f;
         private const string PanKey = "SL_pan";
         private const string TiltKey = "SL_tilt";
-        private const string SettingsKey = "SL_settings";
+        internal const string SettingsKey = "SL_settings";
+        internal const string GroupKey = "SL_group";
         private const float FullIntensity = 3f;
 
         public Transform m_yoke;
@@ -36,6 +37,7 @@ namespace StageLighting
         private static readonly AccessTools.FieldRef<LightLod, float> s_fullRange =
             AccessTools.FieldRefAccess<LightLod, float>("m_baseRange");
 
+        private static readonly List<StageLight> s_loaded = new List<StageLight>();
         private static int[] s_beamTriangles;
         private static int s_solidMask;
         private static bool s_reportedSubstitute;
@@ -51,11 +53,15 @@ namespace StageLighting
         private LightSettings m_settings = new LightSettings();
         private byte[] m_storedSettings;
         private bool m_configuring;
+        private int m_group;          // link group, or 0 for none
+        private bool m_joining;       // waiting to hear which settings the new group has
+        private bool m_groupOutdated; // lights that are not loaded still have to get the settings
         private Color m_color;
         private float m_level;             // brightness right now, from the dimmer and strobe
         private float m_fogStrength = 1f;  // moves towards the target, as weather changes slowly
         private float m_fogTarget = 1f;
         private bool m_beamChanged;
+        private float m_shapedDistance = -1f, m_shapedCone = -1f, m_shapedFeather = -1f;
         private readonly float[] m_shellWeights = new float[BeamShape.Shells];
         private float m_shellPeak = 1f; // the strongest weight, moved from the mesh to the material
 
@@ -89,6 +95,7 @@ namespace StageLighting
             ApplySettings();
             m_fogStrength = m_fogTarget;
             KeepOwnModel();
+            s_loaded.Add(this);
         }
 
         private void OnEnable()
@@ -110,6 +117,7 @@ namespace StageLighting
 
         private void OnDestroy()
         {
+            s_loaded.Remove(this);
             if (m_beam != null)
             {
                 Destroy(m_lens.sharedMaterial);
@@ -173,36 +181,152 @@ namespace StageLighting
 
         public bool UseItem(Humanoid user, ItemDrop.ItemData item) => false;
 
-        /// <summary>
-        /// Gives the settings to the dialog to change. Until EndConfiguring, changes by other
-        /// players are not picked up.
-        /// </summary>
-        internal LightSettings BeginConfiguring()
+        /// <summary>The settings in use. The dialog changes these directly.</summary>
+        internal LightSettings Settings => m_settings;
+
+        internal int Group => m_group;
+
+        /// <summary>Until EndConfiguring, changes by other players are not picked up.</summary>
+        internal void BeginConfiguring()
         {
             m_configuring = true;
-            return m_settings;
+            AskAboutGroup();
         }
 
         internal void EndConfiguring()
         {
             SaveSettings();
+            SendToWholeGroup();
             m_configuring = false;
+            m_seenRevision = uint.MaxValue; // look again for changes that were ignored meanwhile
         }
 
-        /// <summary>Stores the settings in the world and sends them to other players.</summary>
+        /// <summary>Stores the settings in the world, here and on the loaded lights of the group.</summary>
         internal void SaveSettings()
         {
             byte[] bytes = m_settings.ToBytes();
-            if (!m_nview.IsValid() || SameBytes(bytes, m_storedSettings ?? new LightSettings().ToBytes()))
+            if (!Store(bytes) || m_group == 0 || m_joining)
             {
                 return;
             }
+            m_groupOutdated = true;
+            foreach (StageLight light in s_loaded)
+            {
+                if (light != this && light.m_group == m_group)
+                {
+                    light.Store(bytes);
+                }
+            }
+        }
+
+        /// <summary>Shows the settings on the loaded lights of the group, without storing them yet.</summary>
+        internal void ShowOnGroup()
+        {
+            if (m_group == 0 || m_joining)
+            {
+                return;
+            }
+            byte[] bytes = m_settings.ToBytes();
+            foreach (StageLight light in s_loaded)
+            {
+                if (light != this && light.m_group == m_group)
+                {
+                    light.m_settings = LightSettings.FromBytes(bytes);
+                    light.ApplySettings();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Links this light with a group, or with none for 0. A group that has lights already
+        /// passes its settings on to this one. The answer may take a moment.
+        /// </summary>
+        internal void JoinGroup(int group)
+        {
+            if (group == m_group || !m_nview.IsValid())
+            {
+                return;
+            }
+            SaveSettings();
+            SendToWholeGroup();
+            Own();
+            m_group = group;
+            m_nview.GetZDO().Set(GroupKey, group);
+            m_joining = group != 0;
+            AskAboutGroup();
+        }
+
+        /// <summary>The server's answer about this light's group.</summary>
+        internal static void GroupAnswered(ZDOID id, int group, int others, byte[] settings)
+        {
+            StageLight light = s_loaded.Find(l => l.m_nview.IsValid() && l.m_nview.GetZDO().m_uid == id);
+            if (light == null || light.m_group != group)
+            {
+                return; // gone, or moved on to another group
+            }
+            if (light.m_joining)
+            {
+                light.m_joining = false;
+                if (others > 0)
+                {
+                    light.ReplaceSettings(settings);
+                    light.Store(light.m_settings.ToBytes());
+                }
+            }
+            ConfigDialog.GroupAnswered(light, others);
+        }
+
+        /// <summary>Takes over a whole set of settings and shows them. Does not store them.</summary>
+        internal void ReplaceSettings(byte[] bytes)
+        {
+            m_settings = LightSettings.FromBytes(bytes);
+            ApplySettings();
+        }
+
+        /// <summary>Turns the light and stores that.</summary>
+        internal void SetAim(float pan, float tilt)
+        {
+            ApplyAim(pan, tilt);
+            SaveAim();
+            UpdateBeam();
+        }
+
+        private void AskAboutGroup()
+        {
+            if (m_group != 0 && m_nview.IsValid())
+            {
+                LinkGroups.Ask(m_nview.GetZDO().m_uid, m_group);
+            }
+        }
+
+        private void SendToWholeGroup()
+        {
+            if (m_groupOutdated && m_group != 0)
+            {
+                LinkGroups.Send(m_group, m_settings.ToBytes());
+            }
+            m_groupOutdated = false;
+        }
+
+        private void Own()
+        {
             if (!m_nview.IsOwner())
             {
                 m_nview.ClaimOwnership();
             }
+        }
+
+        /// <summary>True if the settings are different from what was stored.</summary>
+        private bool Store(byte[] bytes)
+        {
+            if (!m_nview.IsValid() || SameBytes(bytes, m_storedSettings ?? new LightSettings().ToBytes()))
+            {
+                return false;
+            }
+            Own();
             m_storedSettings = bytes;
             m_nview.GetZDO().Set(SettingsKey, bytes);
+            return true;
         }
 
         /// <summary>Shows the current settings on the light.</summary>
@@ -216,6 +340,21 @@ namespace StageLighting
             {
                 m_light.range = 0f; // faded out by distance, and will fade in from nothing
             }
+            UpdateFogTarget();
+            UpdateBeamShape();
+            UpdateGlow();
+        }
+
+        // Rebuilding the beam takes time, so it only happens when its shape changes.
+        private void UpdateBeamShape()
+        {
+            if (m_shapedDistance == m_settings.Distance && m_shapedCone == m_settings.Cone && m_shapedFeather == m_settings.Feather)
+            {
+                return;
+            }
+            m_shapedDistance = m_settings.Distance;
+            m_shapedCone = m_settings.Cone;
+            m_shapedFeather = m_settings.Feather;
             m_light.cookie = Feathering.Cookie(m_settings.Feather);
             Feathering.ShellWeights(m_settings.Feather, m_shellWeights);
             m_shellPeak = Mathf.Max(m_shellWeights);
@@ -224,8 +363,6 @@ namespace StageLighting
                 m_shellWeights[i] /= m_shellPeak;
             }
             m_beamChanged = true;
-            UpdateFogTarget();
-            UpdateGlow();
             if (m_centerLength >= 0f)
             {
                 UpdateBeam();
@@ -251,7 +388,7 @@ namespace StageLighting
             }
         }
 
-        private static bool SameBytes(byte[] a, byte[] b)
+        internal static bool SameBytes(byte[] a, byte[] b)
         {
             if (a == null || b == null || a.Length != b.Length)
             {
@@ -301,10 +438,7 @@ namespace StageLighting
             {
                 return;
             }
-            if (!m_nview.IsOwner())
-            {
-                m_nview.ClaimOwnership();
-            }
+            Own();
             m_targetPan = m_pan;
             m_targetTilt = m_tilt;
             m_nview.GetZDO().Set(PanKey, m_pan);
@@ -321,6 +455,7 @@ namespace StageLighting
                 m_targetPan = zdo.GetFloat(PanKey);
                 m_targetTilt = zdo.GetFloat(TiltKey, Mounting.DefaultTilt(transform));
             }
+            m_group = LinkGroups.GroupOf(zdo);
             byte[] bytes = zdo.GetByteArray(SettingsKey);
             if (m_configuring || SameBytes(bytes, m_storedSettings))
             {
